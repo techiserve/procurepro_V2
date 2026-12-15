@@ -131,6 +131,10 @@ Route::get('/dashboard', function () {
      Route::put('/department/{id}/update', [MasterController::class, 'departmentUpdate'])->name('department.update');
      Route::post('/bankaccount/store', [MasterController::class, 'bankaccountStore'])->name('bankaccount.store');
      Route::get('/master/departments', [MasterController::class, 'department'])->name('master.department');
+     Route::get('/master/gls', [MasterController::class, 'gls'])->name('master.gls.index');
+     Route::post('/master/gls', [MasterController::class, 'glStore'])->name('master.gls.store');
+     Route::put('/master/gls/{id}', [MasterController::class, 'glUpdate'])->name('master.gls.update');
+     Route::delete('/master/gls/{id}', [MasterController::class, 'glDestroy'])->name('master.gls.destroy');
 
 
      //Procurement

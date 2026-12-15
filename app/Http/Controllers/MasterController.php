@@ -12,6 +12,8 @@ use App\Models\Rolepermission;
 use App\Support\BankAccountType;
 use Alert;
 use App\Models\CompanyRole;
+use App\Models\Gl;
+use App\Models\Frequisition;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -53,6 +55,86 @@ class MasterController extends Controller
         $bankaccounts = Bankaccount::where('companyId', Auth::user()->companyId)->get();
 
         return view('master.bankAccount', compact('banks','bankaccounts'));
+    }
+
+    public function gls(Request $request)
+    {
+        $this->authorizeMasterPages();
+        $companyId = Auth::user()->companyId;
+        $search = trim((string) $request->query('q', ''));
+
+        $gls = Gl::where('companyId', $companyId)
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($query) use ($search) {
+                    $query->where('account', 'like', "%{$search}%")
+                        ->orWhere('accountDescription', 'like', "%{$search}%")
+                        ->orWhere('accountType', 'like', "%{$search}%");
+                });
+            })
+            ->orderBy('account')
+            ->orderBy('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        $editing = $request->filled('edit')
+            ? Gl::where('companyId', $companyId)->findOrFail($request->query('edit'))
+            : null;
+        $accountTypes = Gl::where('companyId', $companyId)
+            ->whereNotNull('accountType')
+            ->where('accountType', '!=', '')
+            ->distinct()
+            ->orderBy('accountType')
+            ->pluck('accountType');
+
+        return view('master.gls', compact('gls', 'editing', 'accountTypes', 'search'));
+    }
+
+    public function glStore(Request $request)
+    {
+        $this->authorizeMasterPages();
+        $data = $this->validateGl($request);
+        Gl::create($data + ['companyId' => Auth::user()->companyId]);
+
+        return redirect()->route('master.gls.index')->with('success', 'GL account added.');
+    }
+
+    public function glUpdate(Request $request, string $id)
+    {
+        $this->authorizeMasterPages();
+        $gl = Gl::where('companyId', Auth::user()->companyId)->findOrFail($id);
+        $gl->update($this->validateGl($request));
+
+        return redirect()->route('master.gls.index')->with('success', 'GL account updated.');
+    }
+
+    public function glDestroy(string $id)
+    {
+        $this->authorizeMasterPages();
+        Gl::where('companyId', Auth::user()->companyId)->findOrFail($id)->delete();
+
+        return redirect()->route('master.gls.index')->with('success', 'GL account deleted.');
+    }
+
+    private function validateGl(Request $request): array
+    {
+        return $request->validate([
+            'account' => ['required', 'string', 'max:255'],
+            'accountDescription' => ['required', 'string', 'max:255'],
+            'accountType' => ['nullable', 'string', 'max:255'],
+        ]);
+    }
+
+    private function authorizeMasterPages(): void
+    {
+        $user = Auth::user();
+        abort_unless(
+            in_array((int) $user->userrole, [2, 3], true)
+                || Rolepermission::where('role_id', $user->userrole)
+                    ->where('companyId', $user->companyId)
+                    ->where('permission', 'Master Pages')
+                    ->exists(),
+            403
+        );
     }
 
     public function banksStore(Request $request)
@@ -311,6 +393,39 @@ class MasterController extends Controller
         $userrole_a = $request->input('role_a');
         $approval_b = $request->input('approval_b');
         $userrole_b = $request->input('role_b');
+
+        $submittedPrApprovals = [];
+        foreach ((array) $approval_a as $key => $level) {
+            if (isset($userrole_a[$key]) && $level !== null && $level !== '') {
+                $submittedPrApprovals[(int) $level . ':' . (int) $userrole_a[$key]] = true;
+            }
+        }
+        $removedPrApprovals = Departmentapproval::where('departmentId', $id)
+            ->where('companyId', $companyId)
+            ->where('mode', 'PR')
+            ->get(['approvalId', 'roleId'])
+            ->filter(function ($approval) use ($submittedPrApprovals) {
+                return !isset($submittedPrApprovals[(int) $approval->approvalId . ':' . (int) $approval->roleId]);
+            });
+        if ($removedPrApprovals->isNotEmpty()) {
+            $pendingOnRemovedRole = Frequisition::where('companyId', $companyId)
+                ->where('department', $id)
+                ->where('status', 1)
+                ->where(function ($query) use ($removedPrApprovals) {
+                    foreach ($removedPrApprovals as $approval) {
+                        $query->orWhere(function ($query) use ($approval) {
+                            $query->where('approvallevel', $approval->approvalId)
+                                ->where('approvedby', $approval->roleId);
+                        });
+                    }
+                })
+                ->exists();
+            if ($pendingOnRemovedRole) {
+                throw ValidationException::withMessages([
+                    'approval_a' => 'A pending requisition is awaiting a PR approval role or level being removed. Reassign it before changing this flow.',
+                ]);
+            }
+        }
     
         
         $updatedepartment = Department::where('id', $id)->update([

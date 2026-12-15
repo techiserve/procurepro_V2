@@ -239,6 +239,10 @@
             <a class="nav-link" href="/master/departments">
               <i class="nav-icon icon-user-follow"></i>Departments</a>
           </li>
+          <li class="nav-item active">
+            <a class="nav-link" href="{{ route('master.gls.index') }}">
+              <i class="nav-icon icon-list"></i>Gls</a>
+          </li>
           <!-- <li class="nav-item active">
             <a class="nav-link" href="/master/banks">
               <i class="nav-icon icon-user-following"></i>Manage Banks</a>

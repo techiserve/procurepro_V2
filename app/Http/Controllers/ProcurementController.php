@@ -1209,7 +1209,9 @@ class ProcurementController extends Controller
     public function requisitionapproval(string $id, Request $request)
     {
         $request->validate(['selected_vendor' => ['required', 'integer']]);
-        $frequisition = Frequisition::where('companyId', Auth::user()->companyId)->findOrFail($id);
+        $updatereq = DB::transaction(function () use ($id, $request) {
+        $frequisition = Frequisition::where('companyId', Auth::user()->companyId)
+            ->lockForUpdate()->findOrFail($id);
         abort_unless(
             (int) $frequisition->status === 1
                 && (int) $frequisition->approvedby === (int) Auth::user()->userrole
@@ -1221,7 +1223,26 @@ class ProcurementController extends Controller
             ->where('departmentId', $frequisition->department)
             ->where('approvalId', $frequisition->approvallevel)
             ->where('roleId', Auth::user()->userrole)
-            ->firstOrFail();
+            ->first();
+        if (!$currentApproval) {
+            throw ValidationException::withMessages([
+                'approval' => 'This approval role is no longer configured for the requisition. Please contact an administrator.',
+            ]);
+        }
+
+        $nextApproval = Departmentapproval::where('mode', 'PR')
+            ->where('departmentId', $frequisition->department)
+            ->where('approvalId', '>', $frequisition->approvallevel)
+            ->orderBy('approvalId')
+            ->first();
+        if ($nextApproval && !$nextApproval->roleId) {
+            throw ValidationException::withMessages([
+                'approval' => 'The next requisition approval level has no role assigned. Please contact an administrator.',
+            ]);
+        }
+        $totalapprovallevels = Departmentapproval::where('mode', 'PR')
+            ->where('departmentId', $frequisition->department)
+            ->count();
 
         $bankAccountData = [];
         if ($currentApproval->IsBankAccount !== null) {
@@ -1240,7 +1261,7 @@ class ProcurementController extends Controller
         FrequisitionVendor::where('frequisition_id', $id)->update(['status' => null]);
         FrequisitionVendor::whereKey($vendor->id)->update(['status' => 1]);
 
-        if($frequisition->approvallevel+1 > $frequisition->totalapprovallevels){
+        if (!$nextApproval) {
          
            // dd('zvapera');
             $updatedapprovallevel = $frequisition->approvallevel+1;
@@ -1249,6 +1270,7 @@ class ProcurementController extends Controller
                 'vendor' => $vendor->vendor_final,
                 'amount' => $vendor->amount,
                 'approvallevel' =>  $updatedapprovallevel,
+                 'totalapprovallevels' => $totalapprovallevels,
                 'approvedby' => Auth::user()->userrole,
                 'isActive'  => 1,
                 'status'  => 2,
@@ -1344,29 +1366,32 @@ class ProcurementController extends Controller
            ]);
 
             if($updatereq){
-                $this->queueDepartmentNotificationToUserId(
-                    $frequisition->userId,
-                    $frequisition->department,
-                    new RequisitionLifecycleEmail(
-                        'Purchase Requisition Approved',
-                        $hasPurchaseOrderFlow
-                            ? 'Your purchase requisition has been fully approved and a purchase order has been created.'
-                            : 'Your purchase requisition has been fully approved.',
-                        $frequisition->requisitionNumber
-                    )
-                );
+                DB::afterCommit(function () use ($frequisition, $hasPurchaseOrderFlow) {
+                    $this->queueDepartmentNotificationToUserId(
+                        $frequisition->userId,
+                        $frequisition->department,
+                        new RequisitionLifecycleEmail(
+                            'Purchase Requisition Approved',
+                            $hasPurchaseOrderFlow
+                                ? 'Your purchase requisition has been fully approved and a purchase order has been created.'
+                                : 'Your purchase requisition has been fully approved.',
+                            $frequisition->requisitionNumber
+                        )
+                    );
+                });
             }
     
 
 
         }else{
  
-            $updatedapprovallevel = $frequisition->approvallevel+1;
-            $approver = Departmentapproval::where('mode','=','PR')->where('departmentId', $frequisition->department)->where('approvalId', $updatedapprovallevel)->first();
+            $updatedapprovallevel = $nextApproval->approvalId;
+            $approver = $nextApproval;
 
             $updatereq = Frequisition::where('id', $id)->update(array_merge([
 
                 'approvallevel' =>  $updatedapprovallevel,
+                'totalapprovallevels' => $totalapprovallevels,
                 'approvedby' => $approver->roleId,              
 
                  ], $bankAccountData));
@@ -1392,12 +1417,17 @@ class ProcurementController extends Controller
         $department = Department::find($frequisition->department);
 
         if($user && $department->notifications == 1){
-         Mail::to($user->email)->queue($this->approvalRequestEmail($frequisition));
+          DB::afterCommit(function () use ($user, $frequisition) {
+              Mail::to($user->email)->queue($this->approvalRequestEmail($frequisition));
+          });
            
         }
             
         }
 
+
+        return $updatereq;
+        });
 
         if($updatereq){
 

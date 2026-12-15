@@ -58,6 +58,11 @@
                                 <i class="nav-icon icon-user-"></i> Bank Accounts
                             </a>
                         </li>
+                        <li>
+                            <a class="menu-item" href="{{ route('master.gls.index') }}">
+                                <i class="nav-icon icon-list"></i> Gls
+                            </a>
+                        </li>
                        
                     </ul>
                 </li>
