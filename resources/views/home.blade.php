@@ -98,7 +98,6 @@
             <li><a href="/classifications/create">Classification of Expense</a></li>
             <li><a href="/master/banks">Manage Banks</a></li>
             <li><a href="/master/bankAccount">Bank Accounts</a></li>
-            <li><a href="{{ route('master.gls.index') }}">Gls</a></li>
           </ul>
         </li>
       @endif
